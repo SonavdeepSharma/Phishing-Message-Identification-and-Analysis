@@ -1,3 +1,4 @@
+
 """
 app.py
 
@@ -6,9 +7,11 @@ and Analysis System.
 
 Feature 1: Single Email Analyzer
 Feature 2: Batch CSV Analysis
+Feature 3: Dataset Evaluation Dashboard
 """
 
 import re
+import pandas as pd
 import streamlit as st
 
 from src.email_classifier import analyze_email
@@ -18,6 +21,18 @@ from src.batch_analyzer import (
     validate_batch,
     analyze_batch,
     summarize_batch,
+)
+
+from src.evaluation import (
+    DEFAULT_DATASET_PATH,
+    class_distribution,
+    compute_metrics,
+    confusion_matrix,
+    count_by_status,
+    evaluated_labels,
+    load_evaluation_dataset,
+    misclassified,
+    predict_dataset,
 )
 
 
@@ -166,7 +181,7 @@ def show_result(result):
 
 
 # -------------------------------------------------------------------
-# Tab 1: Single Email Analyzer (logic unchanged from Feature 1)
+# Tab 1: Single Email Analyzer (Feature 1)
 # -------------------------------------------------------------------
 
 def render_single_email():
@@ -277,6 +292,146 @@ def render_batch_analysis():
 
 
 # -------------------------------------------------------------------
+# Tab 3: Dataset Evaluation (Feature 3)
+# -------------------------------------------------------------------
+
+def format_metric(value):
+    """Show a fraction as a percentage, or 'n/a' when it is undefined."""
+    if value is None:
+        return "n/a"
+    return f"{value * 100:.1f}%"
+
+
+def render_evaluation():
+    """Evaluate the detector against the labelled dataset and show the results."""
+
+    st.warning(
+        "Results are preliminary. The dataset has 10 synthetic emails, and the "
+        "detection rules were written after examining this same data. These "
+        "figures are not real-world performance claims."
+    )
+
+    st.caption(
+        "For accuracy, precision, recall and F1, Needs Review counts as NOT "
+        "Phishing. The confusion matrix and misclassified table keep all three "
+        "predicted outcomes. Skipped rows are excluded from every metric."
+    )
+
+    # Load the dataset. Show a friendly message if it cannot be used.
+    try:
+        df = load_evaluation_dataset(DEFAULT_DATASET_PATH)
+
+    except FileNotFoundError:
+        st.error(
+            f"The evaluation dataset was not found at "
+            f"{DEFAULT_DATASET_PATH}."
+        )
+        return
+
+    except ValueError as error:
+        st.error(f"The evaluation dataset is not valid: {error}")
+        return
+
+    except Exception:
+        st.error("The evaluation dataset could not be loaded.")
+        return
+
+    # Run the detector. Only sender, subject and message are used.
+    try:
+        predictions = predict_dataset(df)
+        counts = count_by_status(predictions)
+        actual, predicted = evaluated_labels(predictions)
+        metrics = compute_metrics(actual, predicted)
+        matrix = confusion_matrix(actual, predicted)
+        wrong = misclassified(predictions)
+
+    except ValueError as error:
+        st.error(f"The evaluation could not run: {error}")
+        return
+
+    except Exception:
+        st.error(
+            "The evaluation could not run. Please check the dataset."
+        )
+        return
+
+    # Dataset summary
+    st.subheader("Dataset summary")
+
+    col_total, col_eval, col_skip, col_cov = st.columns(4)
+
+    col_total.metric("Total rows", counts["total"])
+    col_eval.metric("Evaluated", counts["evaluated"])
+
+    col_skip.metric(
+        "Skipped",
+        counts["skipped"],
+        help=(
+            f"Empty message: {counts['skipped_empty']}. "
+            f"Analysis error: {counts['skipped_error']}."
+        ),
+    )
+
+    col_cov.metric("Coverage", format_metric(counts["coverage"]))
+
+    # Binary metrics
+    st.subheader("Binary metrics (Phishing is the positive class)")
+
+    col_acc, col_prec, col_rec, col_f1 = st.columns(4)
+
+    col_acc.metric("Accuracy", format_metric(metrics["accuracy"]))
+    col_prec.metric("Precision", format_metric(metrics["precision"]))
+    col_rec.metric("Recall", format_metric(metrics["recall"]))
+    col_f1.metric("F1-score", format_metric(metrics["f1"]))
+
+    st.caption(
+        f"TP {metrics['TP']}  |  FP {metrics['FP']}  |  "
+        f"TN {metrics['TN']}  |  FN {metrics['FN']}"
+    )
+
+    # Confusion matrix
+    st.subheader("Confusion matrix")
+
+    st.caption(
+        "Rows are the actual labels. Columns are the predicted labels."
+    )
+
+    st.dataframe(matrix)
+
+    # Class distributions
+    st.subheader("Class distribution")
+
+    st.caption(
+        "Class distributions are calculated using evaluated rows only. "
+        "Skipped rows are excluded."
+    )
+
+    col_actual, col_predicted = st.columns(2)
+
+    with col_actual:
+        st.write("Actual labels")
+        st.bar_chart(pd.Series(class_distribution(actual)))
+
+    with col_predicted:
+        st.write("Predicted labels")
+        st.bar_chart(pd.Series(class_distribution(predicted)))
+
+    # Misclassified examples
+    st.subheader("Misclassified examples")
+
+    st.caption(
+        "Exact-label comparison. An actual Legitimate email predicted as "
+        "Needs Review is listed."
+    )
+
+    if len(wrong) == 0:
+        st.success("No misclassifications among the evaluated rows.")
+
+    else:
+        st.dataframe(wrong, hide_index=True)
+
+
+# -------------------------------------------------------------------
 # Main application
 # -------------------------------------------------------------------
 
@@ -295,13 +450,18 @@ def main():
         "Always verify suspicious emails independently."
     )
 
-    single_tab, batch_tab = st.tabs(["Single Email", "Batch CSV"])
+    single_tab, batch_tab, eval_tab = st.tabs(
+        ["Single Email", "Batch CSV", "Dataset Evaluation"]
+    )
 
     with single_tab:
         render_single_email()
 
     with batch_tab:
         render_batch_analysis()
+
+    with eval_tab:
+        render_evaluation()
 
 
 if __name__ == "__main__":
