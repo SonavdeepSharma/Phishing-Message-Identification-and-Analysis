@@ -8,6 +8,7 @@ and Analysis System.
 Feature 1: Single Email Analyzer
 Feature 2: Batch CSV Analysis
 Feature 3: Dataset Evaluation Dashboard
+Feature 4: Batch CSV Export
 """
 
 import re
@@ -181,6 +182,50 @@ def show_result(result):
 
 
 # -------------------------------------------------------------------
+# CSV Export Helpers (Phase 5.1.1)
+# -------------------------------------------------------------------
+
+FORMULA_PREFIXES = ("=", "+", "-", "@")
+
+TEXT_EXPORT_COLUMNS = [
+    "Sender",
+    "Subject",
+    "Classification",
+    "Indicators",
+    "Status",
+]
+
+
+def protect_formula_text(value):
+    """Protect text cells against spreadsheet formula injection."""
+
+    if not isinstance(value, str) or value == "":
+        return value
+
+    # Check after leading whitespace to catch disguised formula prefixes.
+    stripped = value.lstrip()
+
+    if stripped.startswith(FORMULA_PREFIXES) or value.startswith(
+        ("\t", "\r", "\n")
+    ):
+        return "'" + value
+
+    return value
+
+
+def build_results_csv(results):
+    """Convert batch results into Excel-compatible protected CSV bytes."""
+
+    export = results.copy()
+
+    for column in TEXT_EXPORT_COLUMNS:
+        if column in export.columns:
+            export[column] = export[column].map(protect_formula_text)
+
+    return export.to_csv(index=False).encode("utf-8-sig")
+
+
+# -------------------------------------------------------------------
 # Tab 1: Single Email Analyzer (Feature 1)
 # -------------------------------------------------------------------
 
@@ -289,6 +334,14 @@ def render_batch_analysis():
 
     st.subheader("Results")
     st.dataframe(results, hide_index=True)
+
+    # Download analyzed results as CSV.
+    st.download_button(
+        label="Download Results CSV",
+        data=build_results_csv(results),
+        file_name="phishing_batch_results.csv",
+        mime="text/csv",
+    )
 
 
 # -------------------------------------------------------------------
