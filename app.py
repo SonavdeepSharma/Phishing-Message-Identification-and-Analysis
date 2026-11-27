@@ -9,6 +9,7 @@ Feature 1: Single Email Analyzer
 Feature 2: Batch CSV Analysis
 Feature 3: Dataset Evaluation Dashboard
 Feature 4: Batch CSV Export
+Feature 5: Evaluation Results Export
 """
 
 import re
@@ -219,6 +220,31 @@ def build_results_csv(results):
     export = results.copy()
 
     for column in TEXT_EXPORT_COLUMNS:
+        if column in export.columns:
+            export[column] = export[column].map(protect_formula_text)
+
+    return export.to_csv(index=False).encode("utf-8-sig")
+
+
+# -------------------------------------------------------------------
+# Evaluation CSV Export Helper (Phase 5.1.2)
+# -------------------------------------------------------------------
+
+EVALUATION_TEXT_EXPORT_COLUMNS = [
+    "email_id",
+    "actual",
+    "predicted",
+    "status",
+    "categories",
+]
+
+
+def build_evaluation_csv(predictions):
+    """Convert evaluation predictions into Excel-compatible CSV bytes."""
+
+    export = predictions.copy()
+
+    for column in EVALUATION_TEXT_EXPORT_COLUMNS:
         if column in export.columns:
             export[column] = export[column].map(protect_formula_text)
 
@@ -482,6 +508,14 @@ def render_evaluation():
 
     else:
         st.dataframe(wrong, hide_index=True)
+
+    # Download evaluation results as CSV.
+    st.download_button(
+        label="Download Evaluation Results CSV",
+        data=build_evaluation_csv(predictions),
+        file_name="phishing_evaluation_results.csv",
+        mime="text/csv",
+    )
 
 
 # -------------------------------------------------------------------
