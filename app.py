@@ -5,12 +5,20 @@ Streamlit web application for the Phishing Message Identification
 and Analysis System.
 
 Feature 1: Single Email Analyzer
+Feature 2: Batch CSV Analysis
 """
 
 import re
 import streamlit as st
 
 from src.email_classifier import analyze_email
+from src.batch_analyzer import (
+    BatchError,
+    read_batch_csv,
+    validate_batch,
+    analyze_batch,
+    summarize_batch,
+)
 
 
 # -------------------------------------------------------------------
@@ -158,25 +166,12 @@ def show_result(result):
 
 
 # -------------------------------------------------------------------
-# Main application
+# Tab 1: Single Email Analyzer (logic unchanged from Feature 1)
 # -------------------------------------------------------------------
 
-def main():
+def render_single_email():
+    """Single email form, validation, analysis and result display."""
 
-    st.title("🛡️ Phishing Message Analyzer")
-
-    st.caption(
-        "Analyze an email using explainable, rule-based phishing detection."
-    )
-
-    show_sidebar()
-
-    st.info(
-        "This application provides an indicative analysis. "
-        "Always verify suspicious emails independently."
-    )
-
-    # Email input form
     with st.form("email_form"):
 
         sender = st.text_input(
@@ -201,7 +196,6 @@ def main():
             type="primary",
         )
 
-    # Analyze only when the button is clicked
     if submitted:
 
         if not message.strip():
@@ -225,6 +219,89 @@ def main():
                 "Something went wrong during analysis. "
                 "Please check the input and try again."
             )
+
+
+# -------------------------------------------------------------------
+# Tab 2: Batch CSV Analysis (Feature 2)
+# -------------------------------------------------------------------
+
+def render_batch_analysis():
+    """Upload a CSV, analyze every row, and show a summary and results table."""
+
+    st.write(
+        "Upload a CSV file with the columns **sender**, **subject** and **message**. "
+        "Other columns are ignored by the detector."
+    )
+
+    uploaded = st.file_uploader(
+        "CSV file",
+        type=["csv"],
+        key="batch_upload",
+    )
+
+    if uploaded is None:
+        return
+
+    try:
+        df = read_batch_csv(uploaded.getvalue())
+        validate_batch(df)
+
+    except BatchError as error:
+        # A problem the user can fix, such as a missing column.
+        st.error(str(error))
+        return
+
+    except Exception:
+        st.error("The file could not be processed. Please check it and try again.")
+        return
+
+    with st.spinner("Analyzing emails..."):
+        results = analyze_batch(df)
+
+    summary = summarize_batch(results)
+
+    st.subheader("Summary")
+
+    col_total, col_analyzed, col_skipped = st.columns(3)
+    col_total.metric("Total rows", summary["total"])
+    col_analyzed.metric("Analyzed", summary["analyzed"])
+    col_skipped.metric("Not analyzed", summary["skipped"])
+
+    col_phish, col_review, col_legit = st.columns(3)
+    col_phish.metric("Phishing", summary["Phishing"])
+    col_review.metric("Needs Review", summary["Needs Review"])
+    col_legit.metric("Legitimate", summary["Legitimate"])
+
+    st.subheader("Results")
+    st.dataframe(results, hide_index=True)
+
+
+# -------------------------------------------------------------------
+# Main application
+# -------------------------------------------------------------------
+
+def main():
+
+    st.title("🛡️ Phishing Message Analyzer")
+
+    st.caption(
+        "Analyze an email using explainable, rule-based phishing detection."
+    )
+
+    show_sidebar()
+
+    st.info(
+        "This application provides an indicative analysis. "
+        "Always verify suspicious emails independently."
+    )
+
+    single_tab, batch_tab = st.tabs(["Single Email", "Batch CSV"])
+
+    with single_tab:
+        render_single_email()
+
+    with batch_tab:
+        render_batch_analysis()
 
 
 if __name__ == "__main__":
