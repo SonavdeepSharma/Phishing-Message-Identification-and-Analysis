@@ -1,4 +1,3 @@
-
 """
 app.py
 
@@ -79,33 +78,36 @@ def escape_markdown(text):
 
 
 def show_sidebar():
-    """Display information about the project and scoring system."""
+    """Sidebar with usage guidance, the scoring reference and the disclaimer."""
 
-    st.sidebar.header("About")
-
-    st.sidebar.write(
-        "This tool checks an email for common phishing indicators. "
-        "It uses explainable rules rather than machine learning."
-    )
-
-    st.sidebar.subheader("Risk Classification")
+    st.sidebar.header("How to use")
 
     st.sidebar.markdown(
-        "- **0–29:** Legitimate (Low Risk)\n"
-        "- **30–59:** Needs Review (Medium Risk)\n"
-        "- **60–100:** Phishing (High Risk)"
+        "1. **Single Email:** paste one email and select **Analyze Email**.\n"
+        "2. **Batch CSV:** upload a file with the columns `sender`, `subject` "
+        "and `message`.\n"
+        "3. **Dataset Evaluation:** see how the detector performs on the "
+        "labelled sample dataset."
     )
 
-    st.sidebar.subheader("How scoring works")
+    st.sidebar.subheader("Scoring reference")
 
-    st.sidebar.write(
-        "Each suspicious indicator category contributes points "
-        "to the overall risk score. Each category is counted once."
+    st.sidebar.table(
+        {
+            "Score": ["0 to 29", "30 to 59", "60 to 100"],
+            "Classification": [
+                "Legitimate",
+                "Needs Review",
+                "Phishing",
+            ],
+            "Risk level": ["Low", "Medium", "High"],
+        }
     )
 
-    st.sidebar.write(
-        "Explicit requests for sensitive information trigger "
-        "a minimum risk score of 60."
+    st.sidebar.caption(
+        "Each indicator category adds its points once. A request for sensitive "
+        "information, such as a password or one-time code, sets the score to "
+        "at least 60."
     )
 
     st.sidebar.subheader("Disclaimer")
@@ -113,7 +115,7 @@ def show_sidebar():
 
 
 def show_findings(findings):
-    """Display the suspicious indicators detected in the email."""
+    """Display each detected indicator as a card, or say that none were found."""
 
     st.subheader("Detected Indicators")
 
@@ -122,26 +124,54 @@ def show_findings(findings):
         return
 
     for finding in findings:
-        category = escape_markdown(finding["category"])
-        points = finding["points"]
-        matched_text = escape_markdown(finding["matched_text"])
-        reason = escape_markdown(finding["reason"])
+        with st.container(border=True):
+            col_category, col_points = st.columns([3, 1])
 
-        st.markdown(f"**{category} (+{points} points)**")
-        st.markdown(f"- Matched text: {matched_text}")
-        st.markdown(f"- Why it matters: {reason}")
+            with col_category:
+                st.markdown(
+                    f"**{escape_markdown(finding['category'])}**"
+                )
 
-        st.write("")
+            with col_points:
+                st.markdown(f"**+{finding['points']} points**")
+
+            st.text(f"Matched text: {finding['matched_text']}")
+
+            st.markdown(
+                f"Why it matters: {escape_markdown(finding['reason'])}"
+            )
 
 
 def show_result(result):
-    """Display the classification and risk analysis."""
+    """Display classification, sensitive-information note, score and findings."""
 
     classification = result["classification"]
     score = result["score"]
 
     st.divider()
     st.subheader("Analysis Result")
+
+    # Verdict, styled by classification.
+    verdict = f"**{classification}**: {RISK_LABELS.get(classification, '')}"
+
+    if classification == "Phishing":
+        st.error(verdict)
+    elif classification == "Needs Review":
+        st.warning(verdict)
+    else:
+        st.success(verdict)
+
+    # Explanation of the sensitive-information override.
+    if result["sensitive_override"]:
+        st.info(
+            "**Why this email is flagged:** An explicit request for sensitive "
+            "information was detected. This causes the risk score to be at "
+            "least 60."
+        )
+
+    # Risk score bar, from 0 to 100.
+    st.write(f"**Risk score: {score} / 100**")
+    st.progress(score / 100)
 
     col1, col2 = st.columns(2)
 
@@ -156,26 +186,7 @@ def show_result(result):
         help=RISK_LABELS.get(classification, ""),
     )
 
-    message = (
-        f"**{classification}** — "
-        f"{RISK_LABELS.get(classification, '')}"
-    )
-
-    if classification == "Phishing":
-        st.error(message)
-
-    elif classification == "Needs Review":
-        st.warning(message)
-
-    else:
-        st.success(message)
-
-    if result["sensitive_override"]:
-        st.info(
-            "An explicit request for sensitive information was detected. "
-            "This causes the risk score to be at least 60."
-        )
-
+    # Display the findings only once.
     show_findings(result["findings"])
 
     st.divider()
@@ -258,18 +269,27 @@ def build_evaluation_csv(predictions):
 def render_single_email():
     """Single email form, validation, analysis and result display."""
 
+    st.caption(
+        "Paste the email you want to check. Sender and subject are optional "
+        "but improve link checks."
+    )
+
     with st.form("email_form"):
 
-        sender = st.text_input(
-            "Sender Email Address",
-            placeholder="e.g. security@example.com",
-            help="The sender's domain is compared with links in the message.",
-        )
+        col_sender, col_subject = st.columns(2)
 
-        subject = st.text_input(
-            "Email Subject",
-            placeholder="Enter the email subject",
-        )
+        with col_sender:
+            sender = st.text_input(
+                "Sender Email Address",
+                placeholder="e.g. security@example.com",
+                help="The sender's domain is compared with links in the message.",
+            )
+
+        with col_subject:
+            subject = st.text_input(
+                "Email Subject",
+                placeholder="Enter email subject",
+            )
 
         message = st.text_area(
             "Email Message / Body",
@@ -289,7 +309,6 @@ def render_single_email():
             return
 
         try:
-
             result = analyze_email(
                 {
                     "sender": sender,
@@ -349,11 +368,13 @@ def render_batch_analysis():
     st.subheader("Summary")
 
     col_total, col_analyzed, col_skipped = st.columns(3)
+
     col_total.metric("Total rows", summary["total"])
     col_analyzed.metric("Analyzed", summary["analyzed"])
     col_skipped.metric("Not analyzed", summary["skipped"])
 
     col_phish, col_review, col_legit = st.columns(3)
+
     col_phish.metric("Phishing", summary["Phishing"])
     col_review.metric("Needs Review", summary["Needs Review"])
     col_legit.metric("Legitimate", summary["Legitimate"])
@@ -376,8 +397,10 @@ def render_batch_analysis():
 
 def format_metric(value):
     """Show a fraction as a percentage, or 'n/a' when it is undefined."""
+
     if value is None:
         return "n/a"
+
     return f"{value * 100:.1f}%"
 
 
@@ -524,18 +547,19 @@ def render_evaluation():
 
 def main():
 
-    st.title("🛡️ Phishing Message Analyzer")
+    st.title("Phishing Message Analyzer")
+
+    st.markdown(
+        "Explainable, rule-based detection of phishing signs in emails. "
+        "Each score can be traced to the indicators that produced it."
+    )
 
     st.caption(
-        "Analyze an email using explainable, rule-based phishing detection."
+        "Indicative analysis only. Always verify suspicious emails through "
+        "a trusted channel."
     )
 
     show_sidebar()
-
-    st.info(
-        "This application provides an indicative analysis. "
-        "Always verify suspicious emails independently."
-    )
 
     single_tab, batch_tab, eval_tab = st.tabs(
         ["Single Email", "Batch CSV", "Dataset Evaluation"]
